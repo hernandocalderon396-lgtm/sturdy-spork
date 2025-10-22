@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Panel Granja — Comedero Automático</title>
+
+  <!-- Bootstrap -->
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+
+  <style>
+    body { background: #eef2f7; }
+    .card { border-radius: 20px; box-shadow: 0 5px 15px rgba(0,0,0,0.1); }
+    .status-dot { width: 12px; height: 12px; border-radius: 50%; display: inline-block; margin-right: 6px; }
+    .btn { border-radius: 12px; font-weight: 500; }
+  </style>
+</head>
+
+<body class="p-4">
+  <div class="container">
+    <div class="d-flex justify-content-between align-items-center mb-3">
+      <h3>🐔 Panel de Control — Granja Automática</h3>
+      <div id="wifiStatus"><span class="status-dot bg-secondary"></span>Desconectado</div>
+    </div>
+
+    <div class="row g-4">
+      <!-- Estado -->
+      <div class="col-md-6">
+        <div class="card p-3">
+          <h5>Estado del Comedero</h5>
+          <p id="percentText" class="display-5 fw-bold text-primary">-- %</p>
+          <p id="distText" class="text-muted">Distancia: -- cm</p>
+          <div id="alertBox"></div>
+        </div>
+      </div>
+
+      <!-- Controles -->
+      <div class="col-md-6">
+        <div class="card p-3">
+          <h5>Controles Manuales</h5>
+          <div class="d-flex gap-2 flex-wrap">
+            <button id="btnAbrir" class="btn btn-success">Abrir Comedero</button>
+            <button id="btnCerrar" class="btn btn-outline-success">Cerrar Comedero</button>
+            <button id="btnDispensar" class="btn btn-primary">Dispensar</button>
+          </div>
+          <hr>
+          <div class="d-flex gap-2 flex-wrap">
+            <button id="btnValvAbrir" class="btn btn-warning">Abrir Válvula</button>
+            <button id="btnValvCerrar" class="btn btn-outline-warning">Cerrar Válvula</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- MQTT Log -->
+      <div class="col-12">
+        <div class="card p-3">
+          <h5>Conexión MQTT</h5>
+          <div>Broker WebSocket: <code id="brokerUrl">wss://test.mosquitto.org:8081/mqtt</code></div>
+          <div id="mqttLog" class="mt-2" style="max-height:200px; overflow-y:auto; font-size:0.9em;"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+  // ========= CONFIG MQTT =========
+  const brokerUrl = "wss://test.mosquitto.org:8081/mqtt"; // WebSocket Broker
+  const topicStatus = "granja/estado";   // ESP32 publica
+  const topicCommand = "granja/comando"; // Web envía comandos
+  const topicAlerts = "granja/alert";    // Avisos desde ESP32
+
+  const clientId = "webClient-" + Math.random().toString(16).substr(2, 8);
+  const client = mqtt.connect(brokerUrl, { clientId });
+
+  const log = (msg) => {
+    const div = document.createElement("div");
+    div.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
+    document.getElementById("mqttLog").prepend(div);
+  };
+
+  // ========= EVENTOS MQTT =========
+  client.on("connect", () => {
+    log("✅ Conectado al broker MQTT");
+    document.getElementById("wifiStatus").innerHTML =
+      '<span class="status-dot bg-success"></span>Conectado';
+    client.subscribe(topicStatus);
+    client.subscribe(topicAlerts);
+  });
+
+  client.on("error", (err) => {
+    log("❌ Error MQTT: " + err.message);
+    document.getElementById("wifiStatus").innerHTML =
+      '<span class="status-dot bg-danger"></span>Error';
+  });
+
+  client.on("message", (topic, payload) => {
+    const msg = payload.toString();
+    log("📩 " + topic + ": " + msg);
+
+    if (topic === topicStatus) {
+      try {
+        const data = JSON.parse(msg);
+        document.getElementById("percentText").innerText =
+          Math.round(data.percent) + " %";
+        document.getElementById("distText").innerText =
+          "Distancia: " + data.distance_cm + " cm";
+        if (data.wifi)
+          document.getElementById("wifiStatus").innerHTML =
+            '<span class="status-dot bg-success"></span>ESP32 Conectado';
+        else
+          document.getElementById("wifiStatus").innerHTML =
+            '<span class="status-dot bg-secondary"></span>Desconectado';
+      } catch (e) {
+        log("Error parse JSON");
+      }
+    }
+
+    if (topic === topicAlerts) {
+      const alertBox = document.getElementById("alertBox");
+      const alert = document.createElement("div");
+      alert.className = "alert alert-info mt-2";
+      if (msg === "recargar_purina")
+        alert.innerText = "⚠️ Nivel bajo — Recargar purina.";
+      else if (msg === "lleno")
+        alert.innerText = "✅ Tolva llena al 100%.";
+      else if (msg === "vacio")
+        alert.innerText = "🚰 Tolva vacía — llenando automáticamente.";
+      else if (msg === "dispensado_completo")
+        alert.innerText = "🍽️ Ración dispensada correctamente.";
+      else alert.innerText = msg;
+      alertBox.prepend(alert);
+    }
+  });
+
+  // ========= BOTONES =========
+  const sendCommand = (cmd) => {
+    client.publish(topicCommand, cmd);
+    log("📤 Enviado comando: " + cmd);
+  };
+
+  document.getElementById("btnAbrir").onclick = () => sendCommand("abrir");
+  document.getElementById("btnCerrar").onclick = () => sendCommand("cerrar");
+  document.getElementById("btnDispensar").onclick = () => sendCommand("dispensar");
+  document.getElementById("btnValvAbrir").onclick = () => sendCommand("valvula_abrir");
+  document.getElementById("btnValvCerrar").onclick = () => sendCommand("valvula_cerrar");
+</script>
+</body>
+</html>
